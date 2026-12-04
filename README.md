@@ -33,13 +33,14 @@ cwndkit recover examples/jobs.jsonl
 cwndkit diagnose --out diagnostics.json
 ```
 
-The two input lines exercise JSON and SSE. Replaying the manifest reuses the logical IDs. An opted-in retained result includes its body on replay. The default ledger stores the outcome and returns `data=null` on later lookups. CLI stdout contains the live result, so choose its destination accordingly.
+The two input lines exercise JSON and SSE. Replaying the manifest reuses the logical IDs. An opted-in retained result includes its body on replay. The default ledger stores the outcome and returns `data=null` on later lookups. CLI stdout contains outcome metadata. Pass --include-data to explicitly emit business response bodies.
 
 ## Embed
 
 ```python
 import asyncio
 from cwndkit import AdaptiveClient, Config, Job, ResourceKey
+
 
 async def main():
     cfg = Config(base_url="http://127.0.0.1:8766", database="example.sqlite")
@@ -49,6 +50,7 @@ async def main():
             validate=lambda data: data["ok"],
         )
         print(result.state, result.data)
+
 
 asyncio.run(main())
 ```

@@ -18,7 +18,7 @@ import httpx
 from .adapter import Adapter, events, retry_after
 from .control import AdmissionError, Gate
 from .ledger import Ledger
-from .privacy import scrub
+from .privacy import managed_send, scrub
 from .types import Config, Job, RequestResult, ResourceKey
 
 
@@ -56,9 +56,9 @@ class AdaptiveClient:
             ),
         )
         self.random = random.Random(seed)
-        self.running = {}
-        self.background = set()
-        self.heartbeat = None
+        self.running: dict[str, asyncio.Future[RequestResult]] = {}
+        self.background: set[asyncio.Task[None]] = set()
+        self.heartbeat: asyncio.Task[None] | None = None
 
     async def __aenter__(self):
         async def heartbeat():
@@ -118,7 +118,7 @@ class AdaptiveClient:
                 key = (
                     self.credential_provider(job.resource)
                     if self.credential_provider
-                    else os.environ.get(cfg.credential_env)
+                    else os.environ.get(cfg.credential_env or "")
                 )
             except Exception:
                 raise Fault(
@@ -136,12 +136,16 @@ class AdaptiveClient:
             job.method, job.path, json=job.body, content=job.content, headers=headers
         )
         async with asyncio.timeout(cfg.headers_timeout):
-            response = await self.http.send(req, stream=True)
+            context = managed_send.set(True)
+            try:
+                response = await self.http.send(req, stream=True)
+            finally:
+                managed_send.reset(context)
         try:
             rid = response.headers.get("x-request-id", "")
             self.ledger.mark(
                 token,
-                headers=time.time(),
+                headers=self.ledger.clock.now(),
                 http=response.status_code,
                 request_id=(
                     scrub(
@@ -164,10 +168,14 @@ class AdaptiveClient:
                     reason,
                     basis,
                     reason == "server",
-                    retry_after(response.headers.get("retry-after")),
+                    retry_after(
+                        response.headers.get("retry-after"),
+                        response.headers.get("retry-after-ms"),
+                    ),
                 )
             if job.sse:
-                data, size = [], 0
+                data: list[str] = []
+                size = 0
                 async for kind, event in events(chunks, cfg.max_bytes):
                     if kind == "error":
                         raise Fault("incomplete", "SSE error event", True)
@@ -181,7 +189,7 @@ class AdaptiveClient:
                         raise Fault("incomplete", "provider stream error", True)
                     self._usage(obj, meta)
                     if not meta["first"] and self.adapter.has_content(obj):
-                        self.ledger.mark(token, first=time.time())
+                        self.ledger.mark(token, first=self.ledger.clock.now())
                         meta["first"] = True
                     if on_event:
                         if not meta["partial"]:
@@ -221,16 +229,23 @@ class AdaptiveClient:
     async def _run(self, job, validate, on_event, operation):
         cfg = self.config
         deadline = (
-            time.monotonic() + self.ledger.deadline(job.id, cfg.deadline) - time.time()
+            time.monotonic()
+            + self.ledger.deadline(job.id, cfg.deadline)
+            - self.ledger.clock.now()
         )
         n = 0
         last = self.ledger.previous(job.id)
         eligible = self.ledger.db.execute(
             "select eligible from jobs where id=?", (job.id,)
         ).fetchone()[0]
-        if eligible > time.time():
+        if eligible > self.ledger.clock.now():
             await asyncio.sleep(
-                max(0, min(eligible - time.time(), deadline - time.monotonic()))
+                max(
+                    0,
+                    min(
+                        eligible - self.ledger.clock.now(), deadline - time.monotonic()
+                    ),
+                )
             )
         while True:
             try:
@@ -261,11 +276,22 @@ class AdaptiveClient:
             fault = None
             data = None
             cancelled = False
-            self.ledger.mark(token, phase="sent")
+            expires = (
+                min(deadline, start + cfg.lease_ttl)
+                if cfg.lease_ttl is not None
+                else deadline
+            )
+            self.ledger.mark(
+                token,
+                phase="sent",
+                lease_expires=self.ledger.clock.now()
+                + max(0, expires - time.monotonic()),
+            )
             managed = None
             try:
                 async with asyncio.timeout_at(
-                    asyncio.get_running_loop().time() + max(0, deadline - start)
+                    asyncio.get_running_loop().time()
+                    + max(0, expires - time.monotonic())
                 ):
                     if operation:
                         task = asyncio.create_task(operation())
@@ -329,7 +355,7 @@ class AdaptiveClient:
                 reason,
                 n,
                 data,
-                meta["partial"] if fault else False,
+                bool(meta["partial"]) if fault else False,
             )
             backoff = max(
                 fault.after if fault else 0,
@@ -340,6 +366,7 @@ class AdaptiveClient:
             safe = job.replay_safe or job.method in ("GET", "HEAD")
             retry = (
                 fault
+                and reason not in ("credential_blocked", "quota_blocked")
                 and safe
                 and reason in cfg.retry.retryable
                 and not meta["partial"]
@@ -361,7 +388,7 @@ class AdaptiveClient:
                 fault.basis if fault else "complete response",
                 meta["usage"],
                 retry,
-                time.time() + backoff if retry else 0,
+                self.ledger.clock.now() + backoff if retry else 0,
             )
             self.gate.release(
                 job,

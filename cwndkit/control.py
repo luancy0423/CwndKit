@@ -4,6 +4,7 @@ import asyncio
 import json
 import math
 import time
+import sys
 from collections import deque
 from dataclasses import dataclass, field
 
@@ -26,27 +27,30 @@ class Window:
     delays: dict = field(default_factory=dict)
     previous: dict = field(default_factory=dict)
     throughput: float = 0
+    peak: int = 0
+    idle_since: float = 0
     waited: float = 0
 
 
 def capacity(cfg):
     cap = min(cfg.pool, cfg.max_concurrency or cfg.pool)
-    try:
-        import resource
+    if sys.platform != "win32":
+        try:
+            import resource
 
-        soft, _ = resource.getrlimit(resource.RLIMIT_NOFILE)
-        if soft > 0:
-            cap = min(cap, max(1, (soft - 32) // 2))
-    except ImportError:
-        pass
-    try:
-        import os
+            soft, _ = resource.getrlimit(resource.RLIMIT_NOFILE)
+            if soft > 0:
+                cap = min(cap, max(1, (soft - 32) // 2))
+        except ImportError:
+            pass
+        try:
+            import os
 
-        available = os.sysconf("SC_AVPHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")
-        cap = min(cap, max(1, available // (2 * cfg.max_bytes)))
-    except (AttributeError, OSError, ValueError):
-        pass
-    if __import__("os").name == "nt":
+            available = os.sysconf("SC_AVPHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")
+            cap = min(cap, max(1, available // (2 * cfg.max_bytes)))
+        except (AttributeError, OSError, ValueError):
+            pass
+    if sys.platform == "win32":
         import ctypes
         from ctypes import wintypes
 
@@ -77,15 +81,15 @@ class Gate:
         self.cap = capacity(config)
         self.windows = {}
         self.waiters = []
-        self.groups = deque()
-        self.rates = {}
+        self.groups: deque[str] = deque()
+        self.rates: dict[str, deque[tuple[float, int]]] = {}
         if config.rpm or config.tpm:
             for scope, started, estimate in ledger.db.execute(
                 "select scope,started,estimate from attempts where phase!='unused' and started>? order by started",
-                (time.time() - 60,),
+                (self.ledger.clock.now() - 60,),
             ):
                 self.rates.setdefault(scope, deque()).append(
-                    (clock() - max(0, time.time() - started), estimate)
+                    (clock() - max(0, self.ledger.clock.now() - started), estimate)
                 )
         self.active = 0
         self.timer = None
@@ -103,7 +107,16 @@ class Gate:
                     old["phase"],
                     old["reason"],
                 )
-                w.until = self.clock() + max(0, old.get("resume_at", 0) - time.time())
+                w.until = self.clock() + max(
+                    0, old.get("resume_at", 0) - self.ledger.clock.now()
+                )
+                w.idle_since = self.clock() - max(
+                    0,
+                    self.ledger.clock.now()
+                    - old.get("last_activity", self.ledger.clock.now()),
+                )
+            else:
+                w.idle_since = self.clock()
             self.windows[key] = w
         return self.windows[key]
 
@@ -114,10 +127,12 @@ class Gate:
             in_flight=w.active,
             phase=w.phase,
             reason=w.reason,
+            last_activity=self.ledger.clock.now()
+            - (max(0, self.clock() - w.idle_since) if w.active == 0 else 0),
             samples=w.successes + w.failures,
             queue_wait_seconds=w.waited,
             waiting=sum(key in j.resource.scopes() for _, j, _ in self.waiters),
-            resume_at=time.time() + max(0, w.until - self.clock()),
+            resume_at=self.ledger.clock.now() + max(0, w.until - self.clock()),
         )
         with self.ledger.db:
             self.ledger.db.execute(
@@ -127,7 +142,13 @@ class Gate:
             if change:
                 self.ledger.db.execute(
                     "insert into changes values(?,?,?,?,?)",
-                    (time.time(), key, w.size, w.reason, snapshot["samples"]),
+                    (
+                        self.ledger.clock.now(),
+                        key,
+                        w.size,
+                        w.reason,
+                        snapshot["samples"],
+                    ),
                 )
 
     def allowed(self, job):
@@ -135,6 +156,19 @@ class Gate:
         keys = job.resource.scopes()
         for key in keys:
             w = self.window(key)
+            if (
+                not w.active
+                and self.cfg.strategy != "fixed"
+                and now - w.idle_since >= self.cfg.idle_decay
+            ):
+                w.size = min(w.size, self.cfg.initial)
+                w.peak = w.successes = w.failures = 0
+                w.since = w.idle_since = now
+                w.previous.clear()
+                w.delays.clear()
+                w.throughput = w.waited = 0
+                w.reason = "idle decay"
+                self.save(key, True)
             if w.phase.endswith("blocked"):
                 return True  # Wake and return a terminal admission decision.
             if w.phase == "cooldown" and now >= w.until:
@@ -205,6 +239,7 @@ class Gate:
             for key in keys:
                 w = self.window(key)
                 w.active += 1
+                w.peak = max(w.peak, w.active)
                 w.waited = max(w.waited, self.clock() - arrived)
                 self.save(key)
             self.active += 1
@@ -231,6 +266,8 @@ class Gate:
             async with asyncio.timeout(timeout):
                 return await future
         except TimeoutError:
+            if future.done() and not future.cancelled() and future.exception() is None:
+                self.release(job, future.result(), "cancelled", 0)
             raise AdmissionError("queue_timeout") from None
         except asyncio.CancelledError:
             if future.done() and not future.cancelled() and future.exception() is None:
@@ -250,6 +287,18 @@ class Gate:
         for key, generation in lease.items():
             w = self.window(key)
             w.active -= 1
+            if w.active == 0:
+                w.idle_since = now
+            if w.phase.endswith("blocked"):
+                self.save(key)
+                continue
+            affected = (key == account and reason == "rate") or (
+                key == model
+                and reason in ("concurrency", "server", "incomplete", "network")
+            )
+            if affected and delay > 0:
+                w.until = max(w.until, now + delay)
+                w.phase = "cooldown"
             if reason in ("quota_blocked", "credential_blocked") and key == account:
                 w.phase, w.reason = reason, reason
                 self.save(key, True)
@@ -260,16 +309,17 @@ class Gate:
                 )
                 or (reason == "rate" and key == account)
             ) and generation == w.generation:
-                if self.cfg.strategy != "fixed" or reason == "rate":
+                if self.cfg.strategy != "fixed" or reason == "rate" or delay > 0:
                     if reason != "rate" and self.cfg.strategy != "fixed":
                         w.size = max(1, w.size // 2)
                     w.generation += 1
                     w.phase, w.reason, w.until = (
                         "cooldown",
                         reason,
-                        now + max(delay, self.cfg.cooldown),
+                        max(w.until, now + self.cfg.cooldown),
                     )
                     self.save(key, True)
+                    w.peak = w.active
                     w.since, w.successes, w.failures = now, 0, 0
             elif reason in ("ok", "business") and generation == w.generation:
                 w.successes += 1
@@ -294,7 +344,12 @@ class Gate:
                     pending = sum(
                         key in j.resource.scopes() for _, j, _ in self.waiters
                     )
-                    if self.cfg.strategy != "fixed" and pending and not saturated:
+                    if (
+                        self.cfg.strategy != "fixed"
+                        and pending
+                        and w.peak >= w.size
+                        and not saturated
+                    ):
                         step = w.size if self.cfg.strategy == "batch" else 1
                         remaining = (
                             self.cfg.budget.attempts - self.ledger.spend()["attempts"]
@@ -312,6 +367,7 @@ class Gate:
                     w.previous, w.throughput, w.since = tails, rate, now
                     w.successes, w.failures, w.waited = 0, 0, 0
                     w.delays.clear()
+                    w.peak = w.active
             elif reason not in ("budget", "ok", "business"):
                 w.failures += 1
             self.save(key)

@@ -1,10 +1,11 @@
 # Release v0.1.0
 
-The distribution includes the SDK, CLI and typed package. Source archives carry tests, docs, skills, examples and measured benchmarks. Wheels install supplementary files beneath the environment's share/cwndkit directory. Build from the release checkout using Python 3.11+ and the pinned development environment:
+The distribution includes the SDK, CLI and typed package. Source archives carry tests, docs, skills, examples and measured benchmarks. Wheels install supplementary files beneath the environment's share/cwndkit directory. Build from the release checkout using Python 3.11+ and pip 25.1+:
 
 ```sh
-python -m pip install -r requirements-dev.txt
-python setup.py sdist bdist_wheel
+python -m pip install --group dev
+python -m build
+python -m twine check --strict "dist/*"
 python -m unittest discover -s tests -v
 python examples/recovery.py
 python examples/processes.py --node

@@ -1,6 +1,6 @@
 [build-system]
-requires = ["setuptools>=68","wheel"]
-build-backend = "setuptools.build_meta"
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
 
 [project]
 name = "cwndkit"
@@ -8,15 +8,58 @@ version = "0.1.0"
 description = "Adaptive request windows and recoverable API batches"
 readme = "README.md"
 requires-python = ">=3.11"
-license = {file = "LICENSE"}
+license = "MIT"
+license-files = ["LICENSE"]
 authors = [{name = "Chengyu Luan"}]
 dependencies = ["httpx>=0.27,<0.29","aiohttp>=3.10,<4"]
 
 [project.scripts]
 cwndkit = "cwndkit.cli:main"
 
-[tool.setuptools]
+[dependency-groups]
+dev = ["build>=1.2", "hatchling>=1.27", "twine>=6.1", "ruff>=0.11", "mypy>=1.15"]
+
+[tool.hatch.build.targets.wheel]
 packages = ["cwndkit"]
 
-[tool.setuptools.package-data]
-cwndkit = ["py.typed"]
+[tool.hatch.build.targets.sdist]
+include = ["/cwndkit", "/tests", "/examples", "/skills", "/docs", "/benchmarks", "/.github", "/*.md", "/LICENSE"]
+
+[tool.hatch.build]
+exclude = ["**/__pycache__", "*.pyc", "/SESSION_STATE.md", "/benchmarks/results/raw.*"]
+
+[tool.hatch.build.targets.wheel.shared-data]
+"CHANGELOG.md" = "share/cwndkit/CHANGELOG.md"
+"CONTRIBUTING.md" = "share/cwndkit/CONTRIBUTING.md"
+"LICENSE" = "share/cwndkit/LICENSE"
+"README.md" = "share/cwndkit/README.md"
+"README.zh-CN.md" = "share/cwndkit/README.zh-CN.md"
+"RELATED_WORK.md" = "share/cwndkit/RELATED_WORK.md"
+"SECURITY.md" = "share/cwndkit/SECURITY.md"
+"benchmarks/README.md" = "share/cwndkit/benchmarks/README.md"
+"benchmarks/plot.py" = "share/cwndkit/benchmarks/plot.py"
+"benchmarks/results/summary.png" = "share/cwndkit/benchmarks/results/summary.png"
+"docs/controller.md" = "share/cwndkit/docs/controller.md"
+"docs/interfaces.md" = "share/cwndkit/docs/interfaces.md"
+"docs/release.md" = "share/cwndkit/docs/release.md"
+"docs/semantics.md" = "share/cwndkit/docs/semantics.md"
+"examples/broker.mjs" = "share/cwndkit/examples/broker.mjs"
+"examples/jobs.jsonl" = "share/cwndkit/examples/jobs.jsonl"
+"examples/paid_smoke.py" = "share/cwndkit/examples/paid_smoke.py"
+"examples/processes.py" = "share/cwndkit/examples/processes.py"
+"examples/recovery.py" = "share/cwndkit/examples/recovery.py"
+"examples/sdk.py" = "share/cwndkit/examples/sdk.py"
+"skills/cwndkit/SKILL.md" = "share/cwndkit/skills/cwndkit/SKILL.md"
+"skills/cwndkit/assets/integration.py" = "share/cwndkit/skills/cwndkit/assets/integration.py"
+
+[tool.ruff]
+target-version = "py311"
+extend-exclude = [".venv-*"]
+
+[tool.mypy]
+python_version = "3.11"
+check_untyped_defs = true
+files = ["cwndkit"]
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F"]

@@ -5,7 +5,6 @@ import csv
 import json
 import math
 import random
-import statistics
 import time
 from pathlib import Path
 
@@ -46,7 +45,7 @@ async def trial(policy, scenario, seed, count):
             queue=count,
         )
         async with AdaptiveClient(config, seed=seed) as client:
-            start_wall, start = time.time(), time.monotonic()
+            start_ledger, start = client.ledger.clock.now(), time.monotonic()
             durations = []
 
             async def run(j):
@@ -64,7 +63,7 @@ async def trial(policy, scenario, seed, count):
             curve = [
                 (0, initial, "initial"),
                 *(
-                    (t - start_wall, w, r)
+                    (t - start_ledger, w, r)
                     for t, w, r in client.ledger.db.execute(
                         "select t,w,reason from changes where scope='default/default/default' order by rowid"
                     )

@@ -16,7 +16,7 @@ On the changing-capacity workload, batch reached about 95% of fixed-4 median thr
 
 ## Reproduce
 
-From an installed checkout with requirements-dev.txt:
+The figure records the v0.1.0 measurements. To regenerate raw.json, raw.csv and a new figure with the current checkout, run:
 
 ```sh
 cwndkit benchmark --count 120 --out benchmark-results
@@ -30,4 +30,4 @@ All policies receive the same ordered requests for each seed and the same 480-at
 
 Changing capacity follows 16 slots at first arrival, 3 from 450 ms, and 12 from 1 s. Mixed capacity stays at 16. All jobs receive uniformly distributed 25–55 ms pre-header delays. One quarter of mixed-workload jobs additionally waits 120 ms between SSE fragments. Each new handler above capacity receives 429.
 
-[Raw CSV](results/raw.csv) contains elapsed seconds, successful throughput, success rate, 429 fraction of attempts, retries, end-to-end P95 seconds, unknown results, charged attempts and reported tokens. [Raw JSON](results/raw.json) additionally retains each window history. All measurements and seed observations are included without smoothing, exclusions or imputation.
+The locally generated raw.csv contains elapsed seconds, successful throughput, success rate, 429 fraction of attempts, retries, end-to-end P95 seconds, unknown results, charged attempts and reported tokens. The locally generated raw.json additionally retains each window history. All measurements and seed observations are included without smoothing, exclusions or imputation.

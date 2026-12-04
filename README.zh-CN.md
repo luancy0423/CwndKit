@@ -25,7 +25,7 @@ cwndkit recover examples/jobs.jsonl
 cwndkit diagnose --out diagnostics.json
 ```
 
-把任务写成每行一个 JSON 对象。每个任务保留稳定 id，重启后提交同一文件。默认仅在本次调用返回正文，SQLite 记录状态和脱敏元数据。需要重启后读取正文时，将配置中的 retain_results 设为 true。妥善保管输入清单、标准输出和开启正文存储的数据库。
+把任务写成每行一个 JSON 对象。每个任务保留稳定 id，重启后提交同一文件。SDK 在本次调用返回正文，CLI 默认输出状态和元数据。显式传入 --include-data 后，CLI 才向标准输出写入正文。需要重启后读取正文时，将配置中的 retain_results 设为 true。妥善保管输入清单、标准输出和开启正文存储的数据库。
 
 单进程使用 AdaptiveClient，多进程连接同一个本地 broker。已有异步调用通过 operation 参数接入，自定义验证通过 validate 接入。Python 和 Node 的共享调度示例可直接运行：
 

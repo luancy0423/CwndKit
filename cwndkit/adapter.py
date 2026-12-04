@@ -2,43 +2,59 @@
 
 import codecs
 import json
-import time
-from datetime import timezone
+import math
+from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 
 
-def retry_after(value: str | None) -> float:
-    try:
-        return max(0.0, float(value))
-    except (ValueError, TypeError):
+def retry_after(value: str | None, milliseconds: str | None = None) -> float:
+    delays = [0.0]
+    for raw, scale in ((value, 1.0), (milliseconds, 0.001)):
+        if raw is None:
+            continue
         try:
-            dt = parsedate_to_datetime(value)
-            return max(
-                0.0,
-                dt.replace(tzinfo=dt.tzinfo or timezone.utc).timestamp() - time.time(),
-            )
-        except (ValueError, TypeError, OverflowError, AttributeError):
-            return 0.0
+            seconds = float(raw) * scale
+        except ValueError:
+            if scale != 1.0:
+                continue
+            try:
+                date = parsedate_to_datetime(raw)
+                # HTTP-date is an absolute UTC instant. Convert once at receipt.
+                seconds = (
+                    date.replace(tzinfo=date.tzinfo or timezone.utc)
+                    - datetime.now(timezone.utc)
+                ).total_seconds()
+            except (TypeError, ValueError, OverflowError):
+                continue
+        if math.isfinite(seconds):
+            delays.append(seconds)
+    return max(delays)
 
 
 class Adapter:
     def classify(self, status: int, body: bytes) -> tuple[str, str]:
         try:
             err = json.loads(body)["error"]
-            code = str(err.get("code") or err.get("type")).lower()
+            codes = {str(err.get(key)).lower() for key in ("code", "type")}
         except (KeyError, ValueError, TypeError, AttributeError):
-            code = ""
+            codes = set()
         if (
-            code in ("insufficient_quota", "billing_hard_limit_reached")
+            codes
+            & {
+                "insufficient_quota",
+                "billing_hard_limit_reached",
+                "credit_balance_exhausted",
+                "enforced_spend_limit_reached",
+            }
             or status == 402
         ):
             return "quota_blocked", "billing limit"
         if status in (401, 403):
             return "credential_blocked", "authorization status"
         if status == 429:
-            if code in ("concurrency_limit", "too_many_concurrent_requests"):
+            if codes & {"concurrency_limit", "too_many_concurrent_requests"}:
                 return "concurrency", "provider concurrency code"
-            if code in ("rpm", "tpm", "rate_limit_exceeded"):
+            if codes & {"rpm", "tpm", "rate_limit_exceeded"}:
                 return "rate", "provider rate code"
             return "rate", "ambiguous 429"
         return (
@@ -75,7 +91,8 @@ class Adapter:
 
 async def events(chunks, limit: int):
     decoder = codecs.getincrementaldecoder("utf8")()
-    line, data, kind, size, cr = "", [], "message", 0, False
+    data: list[str] = []
+    line, kind, size, cr = "", "message", 0, False
     async for chunk in chunks:
         for char in decoder.decode(chunk):
             if cr and char == "\n":

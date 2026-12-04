@@ -10,6 +10,7 @@ from pathlib import Path
 
 from .benchmark import benchmark, trial
 from .client import AdaptiveClient
+from .clock import LedgerClock
 from .ledger import Ledger
 from .server import Simulator, broker, listen
 from .types import Budget, Config, Job
@@ -19,12 +20,15 @@ def emit(value):
     print(json.dumps(value, ensure_ascii=True), flush=True)
 
 
-async def batch(client, filename):
+async def batch(client, filename, include_data=False):
     pending = set()
 
     async def one(job):
         result = await client.request(job)
-        emit(asdict(result))
+        row = asdict(result)
+        if not include_data:
+            row.pop("data")
+        emit(row)
         return result.state == "success"
 
     ok = True
@@ -53,6 +57,7 @@ def inspect_db(cfg, detailed=False):
     )
     ledger.db.row_factory = sqlite3.Row
     try:
+        ledger.clock = LedgerClock(ledger.db, writer=False)
         ledger.budget = Budget(
             **json.loads(
                 ledger.db.execute("select v from meta where k='budget'").fetchone()[0]
@@ -101,7 +106,7 @@ async def dispatch(args):
         return
     async with AdaptiveClient(cfg) as client:
         if cmd in ("run", "recover"):
-            if not await batch(client, args.file):
+            if not await batch(client, args.file, args.include_data):
                 return 2
         elif cmd == "resume-resource":
             client.gate.resume(args.scope)
@@ -120,7 +125,13 @@ def main():
     for cmd in ("init", "demo", "status"):
         sub.add_parser(cmd)
     for cmd in ("run", "recover"):
-        sub.add_parser(cmd).add_argument("file")
+        runner = sub.add_parser(cmd)
+        runner.add_argument("file")
+        runner.add_argument(
+            "--include-data",
+            action="store_true",
+            help="include business response bodies in stdout",
+        )
     for cmd, port in (("broker", 8765), ("mock", 8766)):
         sub.add_parser(cmd).add_argument("--port", type=int, default=port)
     sub.add_parser("resume-resource").add_argument("scope")
@@ -130,5 +141,7 @@ def main():
     b.add_argument("--count", type=int, default=120)
     try:
         return asyncio.run(dispatch(p.parse_args()))
+    except (ValueError, TypeError, OSError):
+        p.exit(2, "invalid input or unavailable local resource\n")
     except KeyboardInterrupt:
         return 130

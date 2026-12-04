@@ -1,12 +1,8 @@
 import asyncio
-import json
-import os
-import sqlite3
 import subprocess
 import sys
 import tempfile
 import unittest
-from dataclasses import asdict
 from datetime import datetime, timedelta, timezone
 from email.utils import format_datetime
 from pathlib import Path
@@ -20,7 +16,6 @@ from cwndkit import (
     Job,
     ResourceKey,
     RetryPolicy,
-    RequestResult,
 )
 from cwndkit.adapter import Adapter, events, retry_after
 from cwndkit.control import Gate

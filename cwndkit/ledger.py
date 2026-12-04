@@ -4,10 +4,10 @@ import hashlib
 import json
 import math
 import sqlite3
-import time
 import uuid
 from dataclasses import asdict
 
+from .clock import LedgerClock
 from .types import Budget, Job, RequestResult
 
 
@@ -38,11 +38,17 @@ class Ledger:
         create table if not exists changes(t real,scope text,w integer,reason text,samples integer);
         """
         )
+        if "lease_expires" not in {
+            row[1] for row in self.db.execute("pragma table_info(attempts)")
+        }:
+            with self.db:
+                self.db.execute("alter table attempts add column lease_expires real")
         raw = json.dumps(asdict(budget), sort_keys=True)
         old = self.db.execute("select v from meta where k='budget'").fetchone()
         if old and old[0] != raw:
             self.close()
             raise ValueError("ledger budget differs from configuration")
+        self.clock = LedgerClock(self.db, writer=True)
         self.budget = budget
         with self.db:
             self.db.execute("insert or ignore into meta values('budget',?)", (raw,))
@@ -69,7 +75,8 @@ class Ledger:
     def beat(self):
         with self.db:
             self.db.execute(
-                "insert or replace into meta values('heartbeat',?)", (str(time.time()),)
+                "insert or replace into meta values('heartbeat',?)",
+                (str(self.clock.now()),),
             )
 
     def recover(self):
@@ -82,7 +89,7 @@ class Ledger:
                 elif row["phase"] == "reserved":
                     self.db.execute(
                         "update attempts set phase='unused',ended=?,local_closed=1 where token=?",
-                        (time.time(), row["token"]),
+                        (self.clock.now(), row["token"]),
                     )
                     self.db.execute(
                         "update jobs set state='queued' where id=?", (row["id"],)
@@ -122,7 +129,7 @@ class Ledger:
         with self.db:
             self.db.execute(
                 "update jobs set deadline=coalesce(deadline,?) where id=?",
-                (time.time() + duration, job_id),
+                (self.clock.now() + duration, job_id),
             )
             return self.db.execute(
                 "select deadline from jobs where id=?", (job_id,)
@@ -180,7 +187,7 @@ class Ledger:
                     job.id,
                     n,
                     self.owner,
-                    time.time(),
+                    self.clock.now(),
                     job.token_estimate,
                     job.resource.model,
                     job.resource.scopes()[0],
@@ -202,7 +209,7 @@ class Ledger:
         return self.mark(
             token,
             phase="received",
-            ended=time.time(),
+            ended=self.clock.now(),
             reason=result.reason,
             basis=basis,
             local_closed=1,
@@ -271,7 +278,7 @@ class Ledger:
             )
 
     def status(self):
-        now = time.time()
+        now = self.clock.now()
         recent = self.db.execute(
             "select ended-started,reason from attempts where ended>=? and phase='closed'",
             (now - 60,),

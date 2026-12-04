@@ -9,3 +9,9 @@ cwndkit.json
 diagnostics.json
 .pytest_cache/
 benchmark-results/
+
+/SESSION_STATE.md
+/benchmarks/results/raw.json
+/benchmarks/results/raw.csv
+.mypy_cache/
+.ruff_cache/

@@ -2,7 +2,6 @@
 
 import asyncio
 import json
-import os
 import sys
 import tempfile
 import unittest
@@ -46,6 +45,7 @@ class CliTest(unittest.IsolatedAsyncioTestCase):
                         json.loads(line)
                         for line in (await invoke(cmd, str(tasks))).splitlines()
                     ]
+                    self.assertTrue(all("data" not in row for row in results))
                     self.assertEqual(
                         [r["state"] for r in results], ["success", "success"]
                     )

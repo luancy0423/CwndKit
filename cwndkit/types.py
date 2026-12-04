@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import dataclass, field
 from typing import Any
@@ -126,6 +127,9 @@ class Config:
     retry: RetryPolicy = field(default_factory=RetryPolicy)
     budget: Budget = field(default_factory=Budget)
 
+    idle_decay: float = 300
+    lease_ttl: float | None = None
+
     def __post_init__(self):
         if isinstance(self.retry, dict):
             self.retry = RetryPolicy(**self.retry)
@@ -143,6 +147,8 @@ class Config:
             raise ValueError("expected HTTP(S) base URL without credentials or query")
         if self.strategy not in ("batch", "steady", "fixed"):
             raise ValueError("unknown strategy")
+        if self.deadline is None:
+            raise ValueError("a finite job deadline is required")
         for value in (
             self.initial,
             self.min_samples,
@@ -151,6 +157,8 @@ class Config:
             self.pool,
             self.queue,
             self.deadline,
+            self.idle_decay,
+            self.lease_ttl,
             self.queue_timeout,
             self.headers_timeout,
             self.idle_timeout,
@@ -160,7 +168,7 @@ class Config:
             self.rpm,
             self.tpm,
         ):
-            if value is not None and value <= 0:
+            if value is not None and (not math.isfinite(value) or value <= 0):
                 raise ValueError("limits and timeouts must be positive")
         for value in (self.budget.attempts, self.budget.retries, self.budget.tokens):
             if value is not None and (type(value) is not int or value < 0):

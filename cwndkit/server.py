@@ -61,7 +61,7 @@ class Simulator:
         self.schedule, self.rpm, self.tpm = schedule, rpm, tpm
         self.start = None
         self.active = self.peak = self.finished = self.calls = 0
-        self.usage = deque()
+        self.usage: deque[tuple[float, int]] = deque()
         self.disconnected = asyncio.Event()
         self.app = web.Application()
         self.app.router.add_route("*", "/{tail:.*}", self.handle)
