@@ -1,0 +1,2 @@
+{"id":"short-1","path":"/json","group":"evaluation","resource":{"account":"lab","model":"small"}}
+{"id":"long-1","path":"/sse","method":"POST","body":{"stream":true},"sse":true,"group":"generation","workload_class":"long","resource":{"account":"lab","model":"large"}}

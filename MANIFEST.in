@@ -1,0 +1,8 @@
+include *.md LICENSE requirements-dev.txt
+graft docs
+graft skills
+graft examples
+graft benchmarks
+graft tests
+graft .github
+global-exclude *.pyc

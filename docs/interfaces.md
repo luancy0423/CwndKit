@@ -1,0 +1,21 @@
+# SDK and wire interfaces
+
+Use one `async with AdaptiveClient(Config(...))` per ledger. Await all submitted work inside that context. `request(job, *, validate=None, on_event=None, operation=None)` returns a RequestResult with id, state, reason, attempts, data and partial. Concurrent identical submissions join the first call. The first submitter owns validation, streaming delivery and cancellation. Change the logical ID when changing business semantics. Conflicting serialized Job inputs raise ValueError.
+
+Job accepts id, path, method, body, content, content_type, resource, group, workload_class, sse, replay_safe and token_estimate. ResourceKey consists of endpoint, account and model. These are public identifiers selected by the application, including aliases for model pools. One client targets one configured base URL. Supply raw text in content with an optional content_type, or supply JSON in body. For multiple bearer credentials, pass a synchronous credential_provider(resource) to the client. It resolves a secret at dispatch and takes precedence over credential_env. Use the same aliases consistently across processes. The model alias controls scheduling; the application sets the upstream model in its JSON body.
+
+For OpenAI-compatible chat, configure a versioned base URL, set path to /chat/completions, method to POST, sse to true and body to an object containing model, messages and stream=true. Set stream_options.include_usage when supported. Pass an async on_event callback to process each SSE data field. Returning False closes the response. Without a callback, the result contains a bounded list of events at completion. Ordinary JSON and text responses are buffered. Supply a synchronous, fast validation predicate.
+
+For custom HTTP clients, pass a zero-argument async operation returning the completed result. Set its own retry count to zero. Return after closing local transports and joining local work. Explicitly describe write operations with method="POST". Metadata for HTTP headers and SSE events requires the managed transport. Custom adapters subclass cwndkit.adapter.Adapter and override classify or complete, then pass adapter= at construction.
+
+## CLI
+
+Global --config PATH precedes the subcommand. Paths in config resolve relative to the working directory. init creates a new file exclusively. run FILE streams JSONL input with bounded task concurrency, then writes one result per line as each group of tasks completes. A terminal non-success produces exit code 2. recover FILE reacquires ownership, reconciles attempts, and resubmits matching source records. status opens a read-only ledger. diagnose --out FILE exports status, attempt metadata and window changes. resume-resource ENDPOINT/ACCOUNT repairs admission after credentials or quota are restored; stop the ledger owner before using the standalone CLI. SDK users can call client.gate.resume(scope) on the owner event loop.
+
+mock [--port 8766], demo, and benchmark [--out DIR] [--count 120] use local traffic. broker [--port 8765] starts one loopback listener. To test a paid endpoint, inspect examples/paid_smoke.py and explicitly pass --url, --model and --send-one-paid-request with CWNDKIT_API_KEY set. Its ledger allows a single POST and no retries.
+
+## Broker
+
+Set CWNDKIT_BROKER_TOKEN to the same random ASCII secret in trusted local worker and broker environments. Set the upstream credential only in the broker environment. Start cwndkit broker, then run node examples/broker.mjs first. POST /jobs takes the JSON representation of Job and returns the complete RequestResult. GET /status returns live scheduler and ledger metrics. Both require Authorization: Bearer followed by the broker token. Keep the client connection open through long jobs and query the same ID after a disconnect. Broker stream responses are fully buffered up to max_bytes. Incremental consumption is available through the embedded SDK.
+
+A broker token grants submission and status access to trusted cooperating processes, including access to any allowed path on the configured origin. The broker uses its own account credentials. Operate one broker per trust boundary on a local disk. Changing resource aliases can split quota state. Add authorization and a server-side alias/path allowlist before exposing a broker to untrusted tenants.

@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=68","wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cwndkit"
+version = "0.1.0"
+description = "Adaptive request windows and recoverable API batches"
+readme = "README.md"
+requires-python = ">=3.11"
+license = {file = "LICENSE"}
+authors = [{name = "Chengyu Luan"}]
+dependencies = ["httpx>=0.27,<0.29","aiohttp>=3.10,<4"]
+
+[project.scripts]
+cwndkit = "cwndkit.cli:main"
+
+[tool.setuptools]
+packages = ["cwndkit"]
+
+[tool.setuptools.package-data]
+cwndkit = ["py.typed"]

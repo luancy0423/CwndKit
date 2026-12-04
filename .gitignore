@@ -1,0 +1,11 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv*/
+*.sqlite*
+cwndkit.json
+diagnostics.json
+.pytest_cache/
+benchmark-results/
